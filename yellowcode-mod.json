@@ -1,7 +1,7 @@
 {
   "id": "team",
   "name": "Team",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Messages and a shared task board between the sessions of teammates on other machines.",
   "api": "^0.2",
   "agents": ["claude", "codex", "opencode"],

@@ -100,9 +100,10 @@ function hello(socket: Socket, message: Record<string, unknown>): void {
     tell(socket, { t: "denied", reason: "A name is 1 to 24 letters, digits, - or _." })
     return socket.close()
   }
-  let id = ""
-  do id = `${member}-${randomBytes(2).toString("hex")}`
-  while (sockets.has(id))
+  const wanted = message["id"]
+  const again = typeof wanted === "string" && /^-[0-9a-f]{4}$/.test(wanted.slice(member.length)) && wanted.startsWith(member)
+  let id = again && !sockets.has(wanted) ? wanted : ""
+  while (id === "" || sockets.has(id)) id = `${member}-${randomBytes(2).toString("hex")}`
   if (socket.data.timer) clearTimeout(socket.data.timer)
   socket.data.conn = { id, member, presence: null }
   sockets.set(id, socket)

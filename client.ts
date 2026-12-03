@@ -22,6 +22,8 @@ export function createClient(log: (text: string, detail?: unknown) => void, onMe
   let retry: ReturnType<typeof setTimeout> | null = null
   let tries = 0
   let presence: Presence | null = null
+  // Kept across reconnects, so this session keeps its id.
+  let lastId = ""
 
   const write = (message: object) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
@@ -48,13 +50,14 @@ export function createClient(log: (text: string, detail?: unknown) => void, onMe
       return
     }
     socket = mine
-    mine.onopen = () => mine.send(JSON.stringify({ t: "hello", key, member }))
+    mine.onopen = () => mine.send(JSON.stringify({ t: "hello", key, member, ...(lastId ? { id: lastId } : {}) }))
     mine.onmessage = (event) => {
       const message = parse(event.data) as FromRelay | null
       if (!message || socket !== mine) return
       try {
         if (message.t === "welcome") {
           tries = 0
+          lastId = message.id
           setSelfId(message.id)
           setPeers(message.peers)
           setTasks(message.tasks)
@@ -126,6 +129,7 @@ export function createClient(log: (text: string, detail?: unknown) => void, onMe
     tasks,
     connect(url: string, key: string, member: string) {
       close()
+      lastId = ""
       target = { url, key, member }
       tries = 0
       open()

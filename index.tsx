@@ -143,6 +143,8 @@ export default defineMod({
     )
 
     const joined = () => client.state() !== "off"
+    // The member this session's user joined as.
+    const me = () => joins()[root]?.member ?? ""
     const others = createMemo(() => client.peers().filter((peer) => peer.id !== client.selfId()))
 
     async function pump(): Promise<void> {
@@ -373,7 +375,7 @@ export default defineMod({
           const stop = offline()
           if (stop) return stop
           const list = others()
-          return [`This session: ${client.selfId()}`, "", "Team:", ...(list.length > 0 ? list.map(peerLine) : ["none"])].join("\n")
+          return [`This session: ${client.selfId()}, of member ${me()}`, "", "Team:", ...(list.length > 0 ? list.map(peerLine) : ["none"])].join("\n")
         },
       })
 
@@ -449,7 +451,7 @@ export default defineMod({
         },
         annotations: { readOnlyHint: true, title: "Read the team board" },
         run(input) {
-          return offline() ?? boardText(client.tasks(), input["all"] === true)
+          return offline() ?? `Your user is ${me()} on this board.\n\n${boardText(client.tasks(), input["all"] === true)}`
         },
       })
 

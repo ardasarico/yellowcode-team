@@ -36,7 +36,8 @@ export type TaskOp =
 export type Delivery = "run" | "queued" | "held" | "gone"
 
 export type ToRelay =
-  | { t: "hello"; key: string; member: string }
+  // `id` asks for the id this session had before its connection dropped, so answers still find it.
+  | { t: "hello"; key: string; member: string; id?: string }
   // null while the session takes no messages: not started yet, or hidden.
   | { t: "presence"; presence: Presence | null }
   // `to` is a session id, a member's name for all their sessions, or null for everyone.
