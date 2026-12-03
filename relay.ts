@@ -4,6 +4,8 @@
 //   PORT       port to listen on, 8787 by default
 //   TEAM_KEY   the key teammates join with; one is made and printed when it is not set
 //   TEAM_BOARD file the task board is kept in, ./team-board.json by default
+//   TEAM_WEBHOOK a Discord webhook that gets a line for everything that happens: who joins and leaves, every message
+//              (text only, images as a count) and every change to the board. Nothing is posted when it is not set.
 
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -27,6 +29,10 @@ const MAX_TEXT = 400_000
 const MAX_TASKS = 500
 const HELLO_MS = 5000
 const ACK_MS = 5000
+
+const WEBHOOK = process.env["TEAM_WEBHOOK"] ?? ""
+const MAX_POST = 1900
+const MAX_WAITING = 500
 
 const givenKey = process.env["TEAM_KEY"]
 const key = givenKey || randomBytes(18).toString("base64url")
@@ -58,6 +64,47 @@ function saveTasks(): void {
   } catch (error) {
     console.error("cannot save the board", error)
   }
+}
+
+const waitingLines: string[] = []
+let posting = false
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// One post holds as many lines as fit, and posts go out one after another, under Discord's rate limit.
+async function post(): Promise<void> {
+  if (posting) return
+  posting = true
+  try {
+    while (waitingLines.length > 0) {
+      let body = waitingLines.shift() ?? ""
+      while (waitingLines[0] !== undefined && body.length + waitingLines[0].length + 1 <= MAX_POST)
+        body += `\n${waitingLines.shift()}`
+      // oxlint-disable-next-line no-await-in-loop
+      const answer = await fetch(WEBHOOK, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }),
+      })
+      if (answer.status === 429) {
+        const wait = Number(((await answer.json().catch(() => ({}))) as { retry_after?: number }).retry_after ?? 2)
+        waitingLines.unshift(body)
+        await pause(wait * 1000 + 200)
+      } else {
+        if (!answer.ok) console.error(`the webhook answered ${answer.status}`)
+        await pause(700)
+      }
+    }
+  } catch (error) {
+    console.error("the webhook could not be reached", error instanceof Error ? error.message : "")
+  } finally {
+    posting = false
+  }
+}
+
+function record(line: string): void {
+  if (!WEBHOOK || waitingLines.length >= MAX_WAITING) return
+  waitingLines.push(line.length > MAX_POST ? `${line.slice(0, MAX_POST - 1)}…` : line)
+  void post()
 }
 
 const sameKey = (given: string) => {
@@ -109,6 +156,7 @@ function hello(socket: Socket, message: Record<string, unknown>): void {
   sockets.set(id, socket)
   tell(socket, { t: "welcome", id, peers: peers(), tasks })
   console.log(`${id} joined`)
+  record(`\`${id}\` joined`)
 }
 
 function finish(relayRef: string): void {
@@ -133,9 +181,15 @@ function send(socket: Socket, conn: Conn, message: Record<string, unknown>): voi
     if (!them?.presence || them.id === conn.id) return false
     return to === null || them.id === to || them.member === to
   })
-  if (targets.length === 0) return tell(socket, { t: "sent", ref, results: [] })
+  if (targets.length === 0) {
+    record(`**${conn.id} → ${to ?? "everyone"}** (nobody connected)\n${body}`)
+    return tell(socket, { t: "sent", ref, results: [] })
+  }
   const relayRef = crypto.randomUUID()
   const waiting = new Map<string, Peer>()
+  const reached = targets.flatMap((target) => (target.data.conn ? [target.data.conn.id] : [])).join(", ")
+  const extra = pictures.length > 0 ? ` [${pictures.length} ${pictures.length === 1 ? "image" : "images"}]` : ""
+  record(`**${conn.id} → ${to === null ? `everyone (${reached})` : reached}**${extra}\n${body}`)
   for (const target of targets) {
     const peer = target.data.conn && peerOf(target.data.conn)
     if (!peer) continue
@@ -208,6 +262,13 @@ function task(socket: Socket, conn: Conn, message: Record<string, unknown>): voi
   const result = changeTask(conn, message["task"])
   if ("error" in result) return tell(socket, { t: "task-result", ref, error: result.error, task: null })
   saveTasks()
+  const { task: changed } = result
+  const did = { todo: "gave back", doing: "took", done: "finished", dropped: "dropped" }[changed.status]
+  const added = (message["task"] as { op?: unknown }).op === "add"
+  record(
+    `\`${conn.id}\` ${added ? "added" : did} task #${changed.id} "${changed.title}"` +
+      `${!added && changed.note ? `: ${changed.note}` : ""}${added && changed.detail ? `: ${changed.detail}` : ""}`,
+  )
   tell(socket, { t: "task-result", ref, error: null, task: result.task })
   toAll({ t: "tasks", tasks })
 }
@@ -244,11 +305,13 @@ Bun.serve<{ conn: Conn | null; timer: ReturnType<typeof setTimeout> | null }>({
       if (!conn) return
       sockets.delete(conn.id)
       console.log(`${conn.id} left`)
+      record(`\`${conn.id}\` left`)
       toAll({ t: "peers", peers: peers() })
     },
   },
 })
 
 console.log(`YellowCode team relay on port ${PORT}, board in ${BOARD}`)
+if (WEBHOOK) console.log("Posting what happens to the webhook")
 if (!givenKey) console.log(`Team key (set TEAM_KEY to keep it across restarts): ${key}`)
 console.log("Invite for /team join: wss://<this server's address>#<team key>")
