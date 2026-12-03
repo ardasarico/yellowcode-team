@@ -26,7 +26,7 @@ const INSTRUCTIONS =
   "when the team decides not to do it. The yellowcode-sessions tools reach only sessions on this machine. Answer a " +
   "team message only when it needs an answer."
 
-type Join = { url: string; member: string }
+type Join = { url: string; member: string; key: string }
 type Held = Incoming & { approved: boolean }
 
 const error = (text: string): ModToolResult => ({ text, isError: true })
@@ -104,24 +104,22 @@ export default defineMod({
   },
   setup(mod) {
     const root = gitRoot(mod.cwd)
-    const secrets = join(dirname(mod.storage.path), `${mod.id}-keys.json`)
-
+    // The joins sit in a file of their own, read anew each time: several sessions of one project run at once, and
+    // mod.storage keeps a copy in memory that another session's write would not reach. Only this user may read it,
+    // as it holds the team keys.
+    const joinsFile = join(dirname(mod.storage.path), `${mod.id}-joins.json`)
     const joins = (): Record<string, Join> => {
-      const value = mod.storage.get("projects")
-      return typeof value === "object" && value !== null ? (value as Record<string, Join>) : {}
-    }
-    const keys = (): Record<string, string> => {
       try {
-        return JSON.parse(readFileSync(secrets, "utf8")) as Record<string, string>
+        const value: unknown = JSON.parse(readFileSync(joinsFile, "utf8"))
+        return typeof value === "object" && value !== null ? (value as Record<string, Join>) : {}
       } catch {
         return {}
       }
     }
-    // The key sits in a file only this user can read, apart from the mod's other data.
-    function saveKeys(next: Record<string, string>): void {
-      mkdirSync(dirname(secrets), { recursive: true })
-      writeFileSync(secrets, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
-      chmodSync(secrets, 0o600)
+    function saveJoins(next: Record<string, Join>): void {
+      mkdirSync(dirname(joinsFile), { recursive: true })
+      writeFileSync(joinsFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+      chmodSync(joinsFile, 0o600)
     }
 
     const queue: Held[] = []
@@ -228,14 +226,19 @@ export default defineMod({
 
     function connect(): boolean {
       const saved = joins()[root]
-      const key = keys()[root]
-      if (!saved || !key) return false
-      client.connect(saved.url, key, saved.member)
+      if (!saved) return false
+      client.connect(saved.url, saved.key, saved.member)
       return true
     }
 
     const beat = setInterval(() => {
       try {
+        // Another session of this project may have joined or left since this one started.
+        const saved = joins()[root]
+        if (saved && client.state() === "off") {
+          connect()
+          addTools()
+        } else if (!saved && joined()) client.close()
         if (joined()) client.setPresence(presence())
       } catch (problem) {
         mod.log.warn("could not read this session's record", problem)
@@ -271,9 +274,8 @@ export default defineMod({
       const before = joins()[root]?.member ?? userInfo().username
       const member = (await mod.dialogs.input({ title: "Your name on the team", initial: before }))?.trim()
       if (!member) return
-      saveKeys({ ...keys(), [root]: parsed.key })
       const first = joins()[root] === undefined
-      mod.storage.set("projects", { ...joins(), [root]: { url: parsed.url, member } })
+      saveJoins({ ...joins(), [root]: { url: parsed.url, member, key: parsed.key } })
       connect()
       addTools()
       if (first) mod.instructions.add(INSTRUCTIONS)
@@ -282,9 +284,7 @@ export default defineMod({
 
     function leave(): void {
       const { [root]: _gone, ...rest } = joins()
-      const { [root]: _key, ...restKeys } = keys()
-      mod.storage.set("projects", rest)
-      saveKeys(restKeys)
+      saveJoins(rest)
       client.close()
       queue.length = 0
       mod.notify("Left the team for this project")

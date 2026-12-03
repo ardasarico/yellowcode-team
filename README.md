@@ -46,7 +46,7 @@ A teammate's message runs in your session with your permissions. **Team messages
 **Ask first** by default: each message waits for you. Set it to **Run** when you trust the team. A session hidden
 from other sessions in `/settings` is hidden from the team too.
 
-The team key is kept in `~/.yellowcode/mod-data/team-keys.json`, readable only by you.
+The team key is kept in `~/.yellowcode/mod-data/team-joins.json`, readable only by you.
 
 ## How a message becomes a turn
 
