@@ -1,0 +1,8 @@
+{
+  "dependencies": {},
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@yellowcode/mod": "^0.8.1",
+    "typescript": "^7.0.2"
+  }
+}
