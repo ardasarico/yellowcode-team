@@ -14,7 +14,15 @@ TEAM_KEY=<a long random string> PORT=8787 bun relay.ts
 Without `TEAM_KEY` it makes a key and prints it, and that key changes on every restart. The board is kept in
 `team-board.json` (`TEAM_BOARD` moves it). Messages are not stored on the relay. With `TEAM_WEBHOOK` set to a Discord
 webhook, the relay posts a line there for every join and leave, every message (text only) and every change to the
-board, so tell your team before you set it. The relay speaks plain WebSocket: put it behind
+board, so tell your team before you set it.
+
+One relay can hold several teams. List the others in `teams.json` next to it and restart:
+
+```json
+{ "side-project": { "key": "<another long random string>", "webhook": "<optional>" } }
+```
+
+The key in the invite picks the team; each has its own sessions, messages and board. The relay speaks plain WebSocket: put it behind
 a TLS proxy such as Caddy, so the invite starts with `wss://`.
 
 ## Joining
